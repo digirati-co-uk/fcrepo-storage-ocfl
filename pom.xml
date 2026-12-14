@@ -169,8 +169,7 @@
           <artifactId>maven-surefire-plugin</artifactId>
           <version>3.7.0</version>
           <configuration>
-            <forkCount>0</forkCount>
-            <argLine>@{argLine} -javaagent:${org.mockito:mockito-core:jar}</argLine>
+            <argLine>-javaagent:${org.mockito:mockito-core:jar}</argLine>
           </configuration>
         </plugin>
         <plugin>
