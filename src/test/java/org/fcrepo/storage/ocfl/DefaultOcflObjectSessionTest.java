@@ -106,12 +106,12 @@ public class DefaultOcflObjectSessionTest {
         final var logicalPathMapper = SystemUtils.IS_OS_WINDOWS ?
                 LogicalPathMappers.percentEncodingWindowsMapper() : LogicalPathMappers.percentEncodingLinuxMapper();
 
-        ocflRepo = new OcflRepositoryBuilder()
+        ocflRepo = Mockito.spy(new OcflRepositoryBuilder()
                 .defaultLayoutConfig(new HashedNTupleLayoutConfig())
                 .logicalPathMapper(logicalPathMapper)
                 .storage(OcflStorageBuilder.builder().fileSystem(ocflRoot).build())
                 .workDir(ocflTemp)
-                .buildMutable();
+                .buildMutable());
 
         final var objectMapper = new ObjectMapper()
                 .configure(WRITE_DATES_AS_TIMESTAMPS, false)
@@ -474,6 +474,47 @@ public class DefaultOcflObjectSessionTest {
         assertResourceContent("foo", correctAg, committedAg);
         assertResourceContent("bar", containerContent, committedContainer);
         assertResourceContent("baz", binaryContent, committedBinary);
+    }
+
+    @Test
+    public void commitCachesStorageRelativePathOfEachHeader() {
+        final var agId = "info:fedora/foo";
+        final var containerId = "info:fedora/foo/bar";
+        final var binaryId = "info:fedora/foo/bar/baz";
+
+        final var session1 = cachedSessionFactory.newSession(agId);
+        write(session1, ResourceUtils.ag(agId, ROOT, "foo"));
+        write(session1, ResourceUtils.partContainer(containerId, agId, agId, "bar"));
+        write(session1, ResourceUtils.partBinary(binaryId, containerId, agId, "baz"));
+        session1.commit();
+
+        assertCachedStoragePath(agId, "v1");
+        assertCachedStoragePath(containerId, "v1");
+        assertCachedStoragePath(binaryId, "v1");
+
+        final var session2 = cachedSessionFactory.newSession(agId);
+        write(session2, ResourceUtils.partBinary(binaryId, containerId, agId, "updated"));
+        session2.commit();
+
+        assertCachedStoragePath(binaryId, "v2");
+    }
+
+    @Test
+    public void commitFetchesObjectOnceHoweverManyResourcesChange() {
+        final var agId = "info:fedora/foo";
+
+        final var session = cachedSessionFactory.newSession(agId);
+        write(session, ResourceUtils.ag(agId, ROOT, "foo"));
+        for (int i = 0; i < 5; i++) {
+            write(session, ResourceUtils.partBinary(agId + "/" + i, agId, agId, "content " + i));
+        }
+
+        Mockito.clearInvocations(ocflRepo);
+        session.commit();
+
+        assertEquals(6, headersCache.estimatedSize());
+        // Each getObject() builds an entry for every file in the object
+        Mockito.verify(ocflRepo, Mockito.times(1)).getObject(Mockito.any());
     }
 
     @Test
@@ -1770,6 +1811,19 @@ public class DefaultOcflObjectSessionTest {
                 .build());
 
         assertThrows(NotFoundException.class, () -> session2.readRange(resourceId, "v1", 2, 4));
+    }
+
+    /**
+     * Asserts that the headers cached for a resource version have the storage path that OCFL reports for its header
+     * file, and that a file is there.
+     */
+    private void assertCachedStoragePath(final String resourceId, final String version) {
+        final var headerPath = PersistencePaths.headerPath(DEFAULT_AG_ID, resourceId);
+        final var expected = ocflRepo.getObject(ObjectVersionId.version(DEFAULT_AG_ID, version))
+                .getFile(headerPath).getStorageRelativePath();
+
+        assertEquals(expected, headersCache.getIfPresent(resourceId + "_" + version).getStorageRelativePath());
+        assertTrue(Files.exists(ocflRoot.resolve(expected)));
     }
 
     private void assertResourceContent(final String content,
