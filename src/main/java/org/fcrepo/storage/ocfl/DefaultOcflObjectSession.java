@@ -1031,12 +1031,17 @@ public class DefaultOcflObjectSession implements OcflObjectSession {
     }
 
     private void moveStagedHeadersToCache(final String newVersionNum) {
+        if (stagedHeaders.isEmpty()) {
+            return;
+        }
+
+        // Fetch the object once, not once per header: getObject() costs O(files in the object).
+        final var object = ocflRepo.getObject(ObjectVersionId.version(ocflObjectId, newVersionNum));
+
         stagedHeaders.forEach((id, headers) -> {
-            final var pathpair = new PathPair(resolvePersistencePaths(headers).getHeaderFilePath(), null);
-            final var ocflFileDetails = getObjectVersionFile(pathpair, newVersionNum);
-            if (ocflFileDetails.isPresent()) {
-                final var path = ocflFileDetails.get().getStorageRelativePath();
-                headers.setStorageRelativePath(path);
+            final var headerPath = resolvePersistencePaths(headers).getHeaderFilePath();
+            if (object.containsFile(headerPath)) {
+                headers.setStorageRelativePath(object.getFile(headerPath).getStorageRelativePath());
             }
             addToCache(id, newVersionNum, headers);
         });
